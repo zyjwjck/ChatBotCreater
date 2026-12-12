@@ -1,7 +1,7 @@
 window.Views = window.Views || {};
 window.Views.apps = {
   async render() {
-    renderShell('我的 ChatBot', '<div class="card">加载中...</div>', 'apps');
+    renderShell('我的应用', '<div class="card">加载中...</div>', 'apps');
     try {
       const bots = await api('/api/chatbots');
       const body = `
@@ -24,7 +24,7 @@ window.Views.apps = {
           </div>`).join('')}</div>` : `
           <div class="card empty"><div class="empty-title">还没有 ChatBot</div><div class="mb-16">创建第一个机器人，几分钟内即可上线。</div><button class="btn btn-primary" onclick="Views.apps.create()">创建 ChatBot</button></div>`}
       `;
-      renderShell('我的 ChatBot', body, 'apps');
+      renderShell('我的应用', body, 'apps');
     } catch (e) { showToast(e.message || '加载失败', 'error'); }
   },
 
@@ -67,7 +67,6 @@ window.Views.apps = {
         <div class="wiz-step hidden" id="wizStep2">
           <div class="form-item"><label class="form-label">场景名称</label><input class="input" id="wizSceneName" value="默认场景"></div>
           <div class="form-item"><label class="form-label">系统提示词</label><textarea class="textarea" id="wizPrompt" placeholder="你是一个专业的业务助手..."></textarea></div>
-          <div class="form-item"><label class="form-label">关键词</label><input class="input" id="wizKeywords" placeholder="你好,价格,咨询"></div>
         </div>
         <div class="wiz-step hidden" id="wizStep3">
           <div class="form-item"><label class="form-label">RAG 预设</label><select class="select" id="wizPreset"><option value="standard">标准检索</option><option value="deep">深度检索</option><option value="fast">快速检索</option></select></div>
@@ -98,7 +97,6 @@ window.Views.apps = {
         await api(`/api/chatbots/${bot.id}/scenes`, { method: 'POST', body: {
           name: document.getElementById('wizSceneName').value || '默认场景',
           system_prompt: document.getElementById('wizPrompt').value,
-          keywords: document.getElementById('wizKeywords').value.split(',').map(x => x.trim()).filter(Boolean),
           is_fallback: true,
         }});
         showToast('向导创建完成', 'success');

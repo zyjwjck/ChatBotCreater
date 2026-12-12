@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel as PydanticModel
+from pydantic import BaseModel as PydanticModel, field_validator
 
 from src.config.settings import DEMO_DIR, resolve_intent_recognition_mode
 from src.engine.compiler import get_or_compile_graph
@@ -318,7 +318,6 @@ class SceneCreate(PydanticModel):
     description: str = ""
     system_prompt: str = ""
     task_type: str = "chat"
-    keywords: list[str] = []
     llm_model_id: str | None = None
     kb_id: str | None = None
     is_fallback: bool = False
@@ -355,7 +354,7 @@ def create_scene(bot_id: str, body: SceneCreate, user: UserModel = Depends(requi
             raise HTTPException(400, "Knowledge base not found")
         scene = SceneModel(
             chatbot_id=bot.id, name=body.name, description=body.description,
-            system_prompt=body.system_prompt, task_type=body.task_type, keywords=body.keywords,
+            system_prompt=body.system_prompt, task_type=body.task_type,
             llm_model_id=body.llm_model_id, kb_id=body.kb_id,
             is_fallback=body.is_fallback,
         )
@@ -376,7 +375,6 @@ class SceneUpdate(PydanticModel):
     description: str | None = None
     system_prompt: str | None = None
     task_type: str | None = None
-    keywords: list[str] | None = None
     llm_model_id: str | None = None
     kb_id: str | None = None
     is_fallback: bool | None = None
@@ -442,6 +440,16 @@ class ModelCreate(PydanticModel):
     supports_vision: bool = False
 
 
+class ModelUpdate(PydanticModel):
+    name: str | None = None
+    base_url: str | None = None
+    model_name: str | None = None
+    api_key: str | None = None
+    model_type: str | None = None
+    supports_vision: bool | None = None
+    enabled: bool | None = None
+
+
 @app.get("/api/models")
 def list_models(type: str | None = None, user: UserModel = Depends(require_manager)):
     session = _session_scope()
@@ -452,7 +460,7 @@ def list_models(type: str | None = None, user: UserModel = Depends(require_manag
         models = q.all()
         return [{"id": m.id, "name": m.name, "base_url": m.base_url,
                  "model_name": m.model_name, "model_type": m.model_type,
-                 "supports_vision": m.supports_vision} for m in models]
+                 "supports_vision": m.supports_vision, "enabled": m.enabled} for m in models]
     finally:
         session.close()
 
@@ -491,10 +499,83 @@ def delete_model(model_id: str, user: UserModel = Depends(require_manager)):
         session.close()
 
 
+@app.put("/api/models/{model_id}")
+def update_model(model_id: str, body: ModelUpdate, user: UserModel = Depends(require_manager)):
+    session = _session_scope()
+    try:
+        model = session.query(LLMModel).filter_by(id=model_id, workspace_id=user.workspace_id).first()
+        if not model:
+            raise HTTPException(404, "Model not found")
+        existing = session.query(LLMModel).filter_by(workspace_id=user.workspace_id, name=body.name).first()
+        if body.name and existing and existing.id != model.id:
+            raise HTTPException(400, f"Model name '{body.name}' already exists")
+        update_data = body.model_dump(exclude_unset=True)
+        for key, value in update_data.items():
+            if key == "api_key" and value:
+                setattr(model, "api_key_encrypted", value)
+            else:
+                setattr(model, key, value)
+        session.commit()
+        log_audit(user.workspace_id, user.id, "update_model", "model", model.id)
+        return {"id": model.id, "ok": True}
+    finally:
+        session.close()
+
+
+@app.post("/api/models/{model_id}/test")
+def test_model(model_id: str, user: UserModel = Depends(require_manager)):
+    session = _session_scope()
+    try:
+        model = session.query(LLMModel).filter_by(id=model_id, workspace_id=user.workspace_id).first()
+        if not model:
+            raise HTTPException(404, "Model not found")
+        from openai import OpenAI
+        client = OpenAI(base_url=model.base_url, api_key=model.api_key_encrypted)
+        started = time.time()
+        try:
+            if model.model_type == "embedding":
+                client.embeddings.create(input="ping", model=model.model_name)
+            elif model.model_type == "rerank":
+                client.chat.completions.create(
+                    model=model.model_name,
+                    messages=[{"role": "user", "content": "ping"}],
+                )
+            else:
+                client.chat.completions.create(
+                    model=model.model_name,
+                    messages=[{"role": "user", "content": "ping"}],
+                    max_tokens=5,
+                )
+            latency = int((time.time() - started) * 1000)
+            return {"ok": True, "latency_ms": latency}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+    finally:
+        session.close()
+
+
 class KBCreate(PydanticModel):
     name: str
     description: str = ""
-    access_scope: dict = {"type": "all", "values": []}
+    access_scope: dict | str = {"type": "all", "values": []}
+
+    @field_validator("access_scope", mode="before")
+    @classmethod
+    def _coerce_scope(cls, value):
+        if isinstance(value, str):
+            return {"type": value, "values": []}
+        return value
+
+
+def _normalize_kb_scope(scope: dict, user: UserModel) -> dict:
+    kind = scope.get("type", "all")
+    if kind == "admin":
+        return {"type": "roles", "values": ["admin", "owner"]}
+    if kind == "private":
+        return {"type": "user_ids", "values": [user.id]}
+    if kind not in ("all", "user_ids", "roles"):
+        raise HTTPException(400, "Invalid access_scope type")
+    return {"type": kind, "values": scope.get("values", []) or []}
 
 
 @app.get("/api/knowledge-bases")
@@ -514,7 +595,8 @@ def create_kb(body: KBCreate, user: UserModel = Depends(require_manager)):
     try:
         kb = KnowledgeBaseModel(
             workspace_id=user.workspace_id, name=body.name,
-            description=body.description, access_scope=body.access_scope,
+            description=body.description,
+            access_scope=_normalize_kb_scope(body.access_scope, user),
         )
         session.add(kb)
         session.commit()
@@ -563,7 +645,6 @@ def apply_app_template(template_id: str, name: str | None = None,
                 description=scene.get("description", ""),
                 system_prompt=scene.get("system_prompt", ""),
                 task_type=scene.get("task_type", "chat"),
-                keywords=scene.get("keywords", []),
                 is_fallback=False,
             )
             session.add(item)
@@ -600,34 +681,87 @@ def rag_documents(kb_id: str, user: UserModel = Depends(require_manager)):
 
 
 @app.post("/api/knowledge-bases/{kb_id}/import")
-async def import_to_kb(kb_id: str, file: UploadFile = File(...), preset: str = "standard",
+async def import_to_kb(kb_id: str, files: list[UploadFile] = File(...), preset: str = "standard",
                        user: UserModel = Depends(require_manager)):
+    from pathlib import Path
+    from src.rag.extractors import SUPPORTED_FORMATS
     from src.rag.import_pipeline import import_document
     session = _session_scope()
     try:
         kb = session.query(KnowledgeBaseModel).filter_by(id=kb_id, workspace_id=user.workspace_id).first()
         if not kb:
             raise HTTPException(404, "Knowledge base not found")
+    finally:
+        session.close()
+    if not files:
+        raise HTTPException(400, "No files uploaded")
+    results: list[dict] = []
+    for file in files:
+        safe_name = Path(file.filename or "document").name
+        ext = "." + safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+        if ext not in SUPPORTED_FORMATS:
+            results.append({"name": safe_name, "ok": False, "error": f"Unsupported format {ext}"})
+            continue
         doc_id = uuid.uuid4().hex
         job_id = uuid.uuid4().hex
-        file_path = f"data/upload_{doc_id}_{file.filename}"
+        file_path = f"data/upload_{doc_id}_{safe_name}"
         content = await file.read()
         with open(file_path, "wb") as f:
             f.write(content)
-        session.add(RagDocumentModel(
-            id=doc_id, kb_id=kb_id, workspace_id=user.workspace_id,
-            name=file.filename or "document", file_path=file_path,
-            format=(file.filename or "").rsplit(".", 1)[-1].lower(),
-            size=len(content), status="queued", preset=preset,
-        ))
-        session.add(RagIndexJobModel(
-            id=job_id, kb_id=kb_id, workspace_id=user.workspace_id,
-            doc_id=doc_id, action="import", status="queued", preset=preset,
-        ))
+        session = _session_scope()
+        try:
+            session.add(RagDocumentModel(
+                id=doc_id, kb_id=kb_id, workspace_id=user.workspace_id,
+                name=safe_name, file_path=file_path,
+                format=ext.lstrip("."),
+                size=len(content), status="queued", preset=preset,
+            ))
+            session.add(RagIndexJobModel(
+                id=job_id, kb_id=kb_id, workspace_id=user.workspace_id,
+                doc_id=doc_id, action="import", status="queued", preset=preset,
+            ))
+            session.commit()
+        finally:
+            session.close()
+        result = import_document(kb_id, file_path, preset=preset, doc_id=doc_id, job_id=job_id)
+        if result.get("status") == "error":
+            results.append({"name": safe_name, "ok": False, "error": result.get("error", "Import failed")})
+        else:
+            results.append({"name": safe_name, "ok": True, "doc_id": doc_id})
+    failed = [r for r in results if not r["ok"]]
+    ok = [r for r in results if r["ok"]]
+    return {"ok_count": len(ok), "fail_count": len(failed), "results": results}
+
+
+@app.put("/api/knowledge-bases/{kb_id}")
+def update_kb(kb_id: str, body: dict, user: UserModel = Depends(require_manager)):
+    session = _session_scope()
+    try:
+        kb = session.query(KnowledgeBaseModel).filter_by(id=kb_id, workspace_id=user.workspace_id).first()
+        if not kb:
+            raise HTTPException(404, "Knowledge base not found")
+        for field in ("name", "description", "rag_config_json"):
+            if field in body and body[field] is not None:
+                setattr(kb, field, body[field])
         session.commit()
+        return {"id": kb.id, "ok": True}
     finally:
         session.close()
-    return import_document(kb_id, file_path, preset=preset, doc_id=doc_id, job_id=job_id)
+
+
+@app.put("/api/rag-documents/{doc_id}")
+def update_document(doc_id: str, body: dict, user: UserModel = Depends(require_manager)):
+    session = _session_scope()
+    try:
+        doc = session.query(RagDocumentModel).filter_by(id=doc_id, workspace_id=user.workspace_id).first()
+        if not doc:
+            raise HTTPException(404, "Document not found")
+        if "name" in body and body["name"]:
+            doc.name = body["name"]
+        session.commit()
+        return {"id": doc.id, "ok": True}
+    finally:
+        session.close()
 
 
 @app.post("/api/rag-documents/{doc_id}/reindex")
@@ -641,19 +775,55 @@ def reindex(doc_id: str, preset: str = "standard", user: UserModel = Depends(req
         kb_id = doc.kb_id
     finally:
         session.close()
-    return reindex_document(kb_id, doc_id, preset)
+    result = reindex_document(kb_id, doc_id, preset)
+    if result.get("status") == "error":
+        raise HTTPException(400, result.get("error", "Reindex failed"))
+    return result
+
+
+@app.delete("/api/rag-documents/{doc_id}")
+def delete_document(doc_id: str, user: UserModel = Depends(require_manager)):
+    from src.rag.bm25_index import get_bm25_index
+    from src.storage.faiss_store import get_vector_store
+    session = _session_scope()
+    try:
+        doc = session.query(RagDocumentModel).filter_by(id=doc_id, workspace_id=user.workspace_id).first()
+        if not doc:
+            raise HTTPException(404, "Document not found")
+        kb_id = doc.kb_id
+        session.query(RagIndexJobModel).filter_by(doc_id=doc_id).delete()
+        session.delete(doc)
+        session.commit()
+    finally:
+        session.close()
+    try:
+        get_vector_store(kb_id).remove_doc(doc_id)
+    except Exception:
+        pass
+    try:
+        get_bm25_index(kb_id).remove_doc(doc_id)
+    except Exception:
+        pass
+    try:
+        import os
+        if doc.file_path and os.path.exists(doc.file_path):
+            os.remove(doc.file_path)
+    except Exception:
+        pass
+    return {"ok": True}
 
 
 @app.get("/api/rag-documents/{doc_id}/chunks")
 def chunk_preview(doc_id: str, user: UserModel = Depends(require_manager)):
-    from src.rag.import_pipeline import _chunk_text, _parse_document
+    from src.rag.extractors import extract_text
+    from src.rag.import_pipeline import _chunk_text
     from src.rag.presets import get_preset
     session = _session_scope()
     try:
         doc = session.query(RagDocumentModel).filter_by(id=doc_id, workspace_id=user.workspace_id).first()
         if not doc:
             raise HTTPException(404, "Document not found")
-        text = _parse_document(doc.file_path, "." + doc.format)
+        text = extract_text(doc.file_path, "." + doc.format)
         cfg = get_preset(doc.preset)
         chunks = _chunk_text(text, cfg["chunk_size"], cfg["chunk_overlap"])
         return [{"index": i, "length": len(c), "text": c[:500]} for i, c in enumerate(chunks[:50])]

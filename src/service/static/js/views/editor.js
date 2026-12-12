@@ -66,7 +66,6 @@ window.Views.editor = {
                   <button class="btn btn-danger btn-sm" onclick="Views.editor.deleteScene('${scene.id}')">删除</button>
                 </div>
                 <div class="muted small mt-8">${esc(scene.description || '无描述')}</div>
-                <div class="muted small mt-8">关键词：${esc((scene.keywords || []).join('、') || '无')}</div>
                 <div class="muted small mt-8">提示词：${esc((scene.system_prompt || '').slice(0, 120))}</div>
               </div>`).join('') : '<div class="empty small">暂无场景，添加一个场景后再试运行。</div>'}
           </div>
@@ -187,7 +186,6 @@ window.Views.editor = {
         <div class="form-item"><label class="form-label">名称</label><input class="input" id="sceneName"></div>
         <div class="form-item"><label class="form-label">描述</label><input class="input" id="sceneDesc"></div>
         <div class="form-item"><label class="form-label">系统提示词</label><textarea class="textarea" id="scenePrompt"></textarea></div>
-        <div class="form-item"><label class="form-label">关键词（逗号分隔）</label><input class="input" id="sceneKeywords"></div>
         <label class="switch"><input type="checkbox" id="sceneFallback"> 设为兜底场景</label>`,
       confirmText: '添加',
       onConfirm: async () => {
@@ -199,7 +197,6 @@ window.Views.editor = {
             name,
             description: document.getElementById('sceneDesc').value,
             system_prompt: document.getElementById('scenePrompt').value,
-            keywords: document.getElementById('sceneKeywords').value.split(',').map(x => x.trim()).filter(Boolean),
             is_fallback: document.getElementById('sceneFallback').checked,
           },
         });
@@ -216,7 +213,6 @@ window.Views.editor = {
     document.getElementById('sceneName').value = t.name;
     document.getElementById('sceneDesc').value = t.description;
     document.getElementById('scenePrompt').value = t.system_prompt;
-    document.getElementById('sceneKeywords').value = t.keywords.join(',');
   },
 
   deleteScene(sceneId) {

@@ -22,7 +22,6 @@ def serialize_scenes(session: Session, bot_id: str) -> list[dict]:
             "description": s.description,
             "system_prompt": s.system_prompt,
             "task_type": s.task_type or "chat",
-            "keywords": s.keywords or [],
             "llm_model_id": s.llm_model_id,
             "kb_id": s.kb_id,
             "is_fallback": s.is_fallback,

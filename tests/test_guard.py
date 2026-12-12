@@ -100,7 +100,7 @@ class TestHumanHandoff:
         from src.guard.handoff import check_handoff
         bot = auth_client.post("/api/chatbots", json={"name": "handoff_bot", "config": {}}).json()
         scene = {"scene_id": "s1", "name": "greeting", "description": "",
-                 "system_prompt": "", "keywords": [], "llm_model_id": None,
+                 "system_prompt": "", "llm_model_id": None,
                  "kb_id": None, "is_fallback": False}
         state = _make_state(
             bot["id"],
@@ -118,7 +118,7 @@ class TestHumanHandoff:
         from src.guard.handoff import check_handoff
         bot = auth_client.post("/api/chatbots", json={"name": "handoff_bot2", "config": {}}).json()
         scene = {"scene_id": "s1", "name": "greeting", "description": "",
-                 "system_prompt": "", "keywords": [], "llm_model_id": None,
+                 "system_prompt": "", "llm_model_id": None,
                  "kb_id": None, "is_fallback": False}
         state = _make_state(
             bot["id"],

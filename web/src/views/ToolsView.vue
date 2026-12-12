@@ -147,33 +147,45 @@ onMounted(load);
     </div>
 
     <div v-if="loading" class="card">加载中...</div>
-
-    <div v-else-if="activeTab === 'tools'" class="card">
-      <div v-if="tools.length === 0" class="empty">暂无工具，点击右上角新建。</div>
-      <div v-for="tool in tools" :key="tool.id" class="between" style="padding: 12px 0; border-bottom: 1px solid var(--border)">
-        <div>
-          <div><b>{{ tool.name }}</b> <span class="badge badge-draft">{{ tool.tool_type }}</span></div>
-          <div class="small muted">{{ tool.description || '无描述' }} · {{ tool.method }} {{ tool.endpoint || '-' }}</div>
+    <template v-else>
+      <template v-if="activeTab === 'tools'">
+        <div v-if="tools.length === 0" class="card empty">
+          <div class="empty-title">还没有工具</div>
+          <div class="mb-16">注册 HTTP / 内置 / 自定义工具后，可在编辑器的意图分支中绑定并设置权限范围。</div>
+          <button class="btn btn-primary" @click="showToolModal = true">新建工具</button>
         </div>
-        <button class="btn btn-danger btn-sm" @click="removeTool(tool)">删除</button>
-      </div>
-      <div class="small muted mt-16">工具可在编辑器「工具绑定」中绑定到具体意图分支，并设置权限范围与失败策略。</div>
-    </div>
-
-    <div v-else class="card">
-      <div v-if="servers.length === 0" class="empty">暂无 MCP 服务，点击右上角添加。</div>
-      <div v-for="server in servers" :key="server.id" class="between" style="padding: 12px 0; border-bottom: 1px solid var(--border)">
-        <div>
-          <div>
-            <b>{{ server.name }}</b>
-            <span class="badge" :class="server.enabled ? 'badge-published' : 'badge-draft'">{{ server.transport }}</span>
+        <div v-else class="card">
+          <div v-for="tool in tools" :key="tool.id" class="between" style="padding: 12px 0; border-bottom: 1px solid var(--border)">
+            <div>
+              <div><b>{{ tool.name }}</b> <span class="badge badge-draft">{{ tool.tool_type }}</span></div>
+              <div class="small muted">{{ tool.description || '无描述' }} · {{ tool.method }} {{ tool.endpoint || '-' }}</div>
+            </div>
+            <button class="btn btn-danger btn-sm" @click="removeTool(tool)">删除</button>
           </div>
-          <div class="small muted">{{ server.description || '无描述' }} · {{ server.endpoint || server.command }}</div>
+          <div class="small muted mt-16">工具可在编辑器「工具绑定」中绑定到具体意图分支，并设置权限范围与失败策略。</div>
         </div>
-        <button class="btn btn-danger btn-sm" @click="removeServer(server)">删除</button>
-      </div>
-      <div class="small muted mt-16">MCP 服务配置用于连接外部工具服务器；实际工具调用需在运行时启用 MCP 适配器。</div>
-    </div>
+      </template>
+      <template v-else>
+        <div v-if="servers.length === 0" class="card empty">
+          <div class="empty-title">还没有 MCP 服务</div>
+          <div class="mb-16">配置外部 MCP 服务连接，支持 SSE、HTTP 与 stdio 三种传输方式。</div>
+          <button class="btn btn-primary" @click="showServerModal = true">添加 MCP 服务</button>
+        </div>
+        <div v-else class="card">
+          <div v-for="server in servers" :key="server.id" class="between" style="padding: 12px 0; border-bottom: 1px solid var(--border)">
+            <div>
+              <div>
+                <b>{{ server.name }}</b>
+                <span class="badge" :class="server.enabled ? 'badge-published' : 'badge-draft'">{{ server.transport }}</span>
+              </div>
+              <div class="small muted">{{ server.description || '无描述' }} · {{ server.endpoint || server.command }}</div>
+            </div>
+            <button class="btn btn-danger btn-sm" @click="removeServer(server)">删除</button>
+          </div>
+          <div class="small muted mt-16">MCP 服务配置用于连接外部工具服务器；实际工具调用需在运行时启用 MCP 适配器。</div>
+        </div>
+      </template>
+    </template>
 
     <BaseModal v-if="showToolModal" title="新建工具" confirm-text="创建" @close="showToolModal = false" @confirm="createTool">
       <div class="form-item">

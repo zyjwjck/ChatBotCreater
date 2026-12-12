@@ -6,12 +6,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from src.rag.extractors import SUPPORTED_FORMATS, extract_text
 from src.rag.presets import resolve_rag_config
 from src.storage.models import (
     get_db_session, KnowledgeBaseModel, RagDocumentModel, RagIndexJobModel,
 )
-
-SUPPORTED_FORMATS = {".txt", ".md", ".pdf", ".docx", ".html"}
 
 
 def import_document(kb_id: str, file_path: str, preset: str = "standard",
@@ -27,7 +26,7 @@ def import_document(kb_id: str, file_path: str, preset: str = "standard",
 
     _set_status(doc_id, job_id, "parsing", 10)
     try:
-        text = _parse_document(file_path, ext)
+        text = extract_text(file_path, ext)
     except Exception as e:
         return _fail(doc_id, job_id, f"Parse failed: {e}")
     if not text.strip():
@@ -39,7 +38,7 @@ def import_document(kb_id: str, file_path: str, preset: str = "standard",
         return _fail(doc_id, job_id, "No chunks produced")
 
     _set_status(doc_id, job_id, "embedding", 45)
-    embeddings = _embed_chunks(chunks)
+    embeddings = _embed_chunks(chunks, kb_id=kb_id)
     if embeddings is None:
         return _fail(doc_id, job_id, "Embedding failed (no API key?)")
 
@@ -48,6 +47,9 @@ def import_document(kb_id: str, file_path: str, preset: str = "standard",
     from src.storage.faiss_store import get_vector_store
     store = get_vector_store(kb_id, dim=len(embeddings[0]))
     store.add(actual_doc_id, chunks, embeddings)
+
+    from src.rag.bm25_index import get_bm25_index
+    get_bm25_index(kb_id).add(actual_doc_id, chunks)
 
     _set_status(doc_id, job_id, "completed", 100, chunk_count=len(chunks), preset=preset)
     return {
@@ -72,8 +74,13 @@ def reindex_document(kb_id: str, doc_id: str, preset: str) -> dict:
         session.close()
 
     from src.storage.faiss_store import get_vector_store
+    from src.rag.bm25_index import get_bm25_index
     try:
         get_vector_store(kb_id).remove_doc(doc_id)
+    except Exception:
+        pass
+    try:
+        get_bm25_index(kb_id).remove_doc(doc_id)
     except Exception:
         pass
     return import_document(kb_id, file_path, preset=preset, doc_id=doc_id)
@@ -159,22 +166,6 @@ def _fail(doc_id: str | None, job_id: str | None, error: str) -> dict:
     return {"status": "error", "error": error}
 
 
-def _parse_document(file_path: str, ext: str) -> str:
-    if ext in (".txt", ".md"):
-        return Path(file_path).read_text(encoding="utf-8", errors="ignore")
-    if ext == ".pdf":
-        from pypdf import PdfReader
-        return "\n".join(page.extract_text() or "" for page in PdfReader(file_path).pages)
-    if ext == ".docx":
-        from docx import Document
-        return "\n".join(p.text for p in Document(file_path).paragraphs)
-    if ext == ".html":
-        from bs4 import BeautifulSoup
-        soup = BeautifulSoup(Path(file_path).read_text(encoding="utf-8", errors="ignore"), "html.parser")
-        return soup.get_text()
-    return ""
-
-
 def _chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     chunks = []
     start = 0
@@ -187,19 +178,19 @@ def _chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     return chunks
 
 
-def _embed_chunks(chunks: list[str]) -> list[list[float]] | None:
+def _embed_chunks(chunks: list[str], kb_id: str | None = None) -> list[list[float]] | None:
     try:
-        base_url = os.getenv("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-        api_key = os.getenv("LLM_API_KEY", "")
-        model = os.getenv("EMBEDDING_MODEL", "text-embedding-v3")
-        if not api_key:
+        from src.rag.embedding import get_embedding_config
+        cfg = get_embedding_config(kb_id=kb_id)
+        if not cfg["api_key"]:
             return None
         from openai import OpenAI
-        client = OpenAI(base_url=base_url, api_key=api_key)
+        client = OpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"])
         embeddings = []
         for i in range(0, len(chunks), 20):
-            resp = client.embeddings.create(model=model, input=chunks[i:i + 20])
+            resp = client.embeddings.create(model=cfg["model"], input=chunks[i:i + 20])
             embeddings.extend(item.embedding for item in resp.data)
         return embeddings
-    except Exception:
+    except Exception as exc:
+        print(f"[embedding] failed: {exc}")
         return None

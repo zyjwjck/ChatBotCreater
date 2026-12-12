@@ -34,7 +34,7 @@ npm run build
 cd ..
 ```
 
-构建产物输出到 `src/service/static/vue/`，后端根路径会优先返回它。开发时也可单独启动 Vite 开发服务器（自动代理 `/api` 到 `http://localhost:8100`）：
+构建产物输出到 `src/service/static/vue/`，后端根路径会优先返回它。开发时也可单独启动 Vite 开发服务器（自动代理 `/api` 到 `http://localhost:8200`）：
 
 ```bash
 cd web && npm run dev
@@ -66,6 +66,24 @@ python -m src.storage.migrate
 5. 发布页获取 Web URL、iframe 嵌入代码、API Key
 6. 开启 AB Test 对照两个版本
 7. 在统计页按时间、Bot、场景、状态、事件筛选，并回放请求
+
+## 界面预览
+
+应用编辑页（多意图策略与任务逻辑配置）
+
+![应用编辑-多意图策略](./.screenshots/1%20应用编辑-多意图策略.png)
+
+应用编辑页（全局策略、敏感词与高级配置）
+
+![应用编辑-全局策略](./.screenshots/2%20应用编辑-全局策略.png)
+
+知识库编辑页（文档导入、分块与召回调试）
+
+![知识库编辑](./.screenshots/3%20知识库编辑.png)
+
+工具与 MCP 管理页（注册 HTTP / 内置工具，接入 MCP Server）
+
+![MCP与工具](./.screenshots/4%20MCP与工具.png)
 
 ## 意图识别模式
 

@@ -2,7 +2,7 @@ window.renderShell = function (title, bodyHtml, active = '') {
   const user = Store.user || {};
   const nav = [
     ['dashboard', '仪表盘', '/dashboard'],
-    ['apps', '我的 ChatBot', '/apps'],
+    ['apps', '我的应用', '/apps'],
     ['knowledge', '知识库', '/knowledge'],
     ['models', '模型管理', '/models'],
     ['analytics', '统计分析', '/analytics'],

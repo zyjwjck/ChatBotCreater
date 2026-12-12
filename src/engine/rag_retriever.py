@@ -5,6 +5,8 @@ import os
 import time
 from typing import Any
 
+import numpy as np
+
 from src.engine.state import WorkflowState
 from src.rag.presets import resolve_rag_config
 
@@ -56,11 +58,7 @@ def retrieve_debug(state: WorkflowState, kb_id: str) -> dict:
         sources = []
 
     if cfg.get("rerank") or cfg.get("use_rerank"):
-        for s in sources:
-            s["final_score"] = round(
-                0.6 * s.get("vector_score", 0) + 0.4 * s.get("lexical_score", 0), 4
-            )
-        sources.sort(key=lambda x: x["final_score"], reverse=True)
+        sources = _rerank(query, sources, state, trace, kb_id=kb_id)
 
     sources = sources[: cfg["top_k"]]
     context = "\n---\n".join(s["text"] for s in sources)
@@ -75,7 +73,7 @@ def retrieve_debug(state: WorkflowState, kb_id: str) -> dict:
 def _retrieve_once(query: str, kb_id: str, cfg: dict) -> list[dict]:
     from src.storage.faiss_store import get_vector_store
 
-    embedding = _embed_query(query)
+    embedding = _embed_query(query, kb_id=kb_id)
     vector_results: list[dict] = []
     if embedding is not None:
         store = get_vector_store(kb_id, dim=len(embedding))
@@ -94,8 +92,9 @@ def _retrieve_once(query: str, kb_id: str, cfg: dict) -> list[dict]:
         r["vector_score"] = 0.0
 
     merged = _merge_results(vector_results, lexical)
+    max_rrf = max((r.get("rrf_score", 0) for r in merged), default=0) or 1
     for r in merged:
-        r["final_score"] = round(max(r.get("vector_score", 0), r.get("lexical_score", 0)), 4)
+        r["final_score"] = round(r.get("rrf_score", 0) / max_rrf, 4)
     merged.sort(key=lambda x: x["final_score"], reverse=True)
     return merged[: cfg["top_k"]]
 
@@ -127,51 +126,106 @@ def _check_access(state: WorkflowState, kb_id: str) -> bool:
         session.close()
 
 
-def _embed_query(text: str) -> list[float] | None:
+def _embed_query(text: str, kb_id: str | None = None) -> np.ndarray | None:
     try:
-        base_url = os.getenv("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-        api_key = os.getenv("LLM_API_KEY", "")
-        model = os.getenv("EMBEDDING_MODEL", "text-embedding-v3")
-        if not api_key:
+        from src.rag.embedding import get_embedding_config
+        cfg = get_embedding_config(kb_id=kb_id)
+        if not cfg["api_key"]:
             return None
         from openai import OpenAI
-        client = OpenAI(base_url=base_url, api_key=api_key)
-        response = client.embeddings.create(model=model, input=text)
-        return response.data[0].embedding
+        client = OpenAI(base_url=cfg["base_url"], api_key=cfg["api_key"])
+        response = client.embeddings.create(model=cfg["model"], input=text)
+        import numpy as np
+        vec = np.asarray(response.data[0].embedding, dtype="float32")
+        norm = np.linalg.norm(vec)
+        return vec / norm if norm else vec
     except Exception:
         return None
 
 
 def _bm25_search(query: str, kb_id: str, top_k: int) -> list[dict]:
-    from src.storage.faiss_store import get_vector_store
+    from src.rag.bm25_index import get_bm25_index
+    return get_bm25_index(kb_id).search(query, top_k=top_k)
 
-    store = get_vector_store(kb_id)
-    query_terms = set(query.lower().split())
-    results = []
-    for i, text in enumerate(store._texts):
-        text_terms = set(text.lower().split())
-        overlap = len(query_terms & text_terms)
-        if overlap > 0:
-            results.append({
-                "doc_id": store._doc_ids[i],
-                "text": text,
-                "score": float(overlap) / max(len(query_terms), 1),
-            })
-    results.sort(key=lambda x: x["score"], reverse=True)
-    return results[:top_k]
+
+def _rerank(query: str, sources: list[dict], state: WorkflowState, trace: list[dict],
+            kb_id: str | None = None) -> list[dict]:
+    """Rerank with a configured rerank model; fall back to weighted fusion."""
+    if not sources:
+        return sources
+    from src.storage.models import LLMModel, KnowledgeBaseModel, get_db_session
+
+    workspace_id = state.get("_workspace_id", "")
+    if not workspace_id and kb_id:
+        session = next(get_db_session())
+        try:
+            kb = session.query(KnowledgeBaseModel).filter_by(id=kb_id).first()
+            workspace_id = kb.workspace_id if kb else ""
+        finally:
+            session.close()
+
+    session = next(get_db_session())
+    try:
+        model = session.query(LLMModel).filter_by(
+            workspace_id=workspace_id, model_type="rerank", enabled=True
+        ).first()
+    finally:
+        session.close()
+
+    if model:
+        try:
+            from openai import OpenAI
+            client = OpenAI(base_url=model.base_url, api_key=model.api_key_encrypted)
+            response = client.chat.completions.create(
+                model=model.model_name,
+                messages=[{
+                    "role": "user",
+                    "content": (
+                        "Score relevance of each passage to the query. "
+                        "Return JSON array of floats in the same order.\n"
+                        f"Query: {query}\n"
+                        + "\n".join(f"[{i}] {s['text'][:300]}" for i, s in enumerate(sources))
+                    ),
+                }],
+                temperature=0,
+            )
+            import json
+            scores = json.loads(response.choices[0].message.content.strip())
+            if isinstance(scores, list) and len(scores) == len(sources):
+                for s, score in zip(sources, scores):
+                    s["rerank_score"] = float(score)
+                    s["final_score"] = float(score)
+                sources.sort(key=lambda x: x["final_score"], reverse=True)
+                trace.append({"rerank": "model", "model": model.name})
+                return sources
+        except Exception as exc:
+            trace.append({"rerank": "model_failed", "error": str(exc)[:200]})
+
+    for s in sources:
+        s["final_score"] = round(
+            0.6 * s.get("vector_score", 0) + 0.4 * s.get("lexical_score", 0), 4
+        )
+    sources.sort(key=lambda x: x["final_score"], reverse=True)
+    trace.append({"rerank": "weighted_fallback"})
+    return sources
 
 
 def _merge_results(vector_results: list[dict], bm25_results: list[dict]) -> list[dict]:
-    seen: dict[str, dict] = {}
-    for r in vector_results + bm25_results:
-        key = r.get("doc_id", "") + "_" + r.get("text", "")[:50]
-        if key not in seen:
-            seen[key] = dict(r)
-        else:
-            for field in ("vector_score", "lexical_score", "score"):
-                if r.get(field, 0) > seen[key].get(field, 0):
-                    seen[key][field] = r[field]
-    return list(seen.values())
+    """Reciprocal rank fusion of the two retrieval channels."""
+    rrf_k = 60
+    scores: dict[str, float] = {}
+    docs: dict[str, dict] = {}
+    for channel_results in (vector_results, bm25_results):
+        for rank, r in enumerate(channel_results, 1):
+            key = r.get("doc_id", "") + "_" + r.get("text", "")[:50]
+            scores[key] = scores.get(key, 0) + 1.0 / (rrf_k + rank)
+            if key not in docs:
+                docs[key] = dict(r)
+    merged = []
+    for key, doc in docs.items():
+        doc["rrf_score"] = round(scores[key], 6)
+        merged.append(doc)
+    return merged
 
 
 def _rewrite_query(original: str, sources: list[dict]) -> str:

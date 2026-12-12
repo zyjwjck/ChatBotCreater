@@ -23,6 +23,7 @@ class VectorStore:
         self._index: faiss.IndexFlatIP | None = None
         self._doc_ids: list[str] = []  # parallel list: doc_id per vector
         self._texts: list[str] = []    # parallel list: chunk text per vector
+        self._embeddings: list[list[float]] = []  # normalized vectors for rebuild
         self._load()
 
     def _load(self):
@@ -34,6 +35,7 @@ class VectorStore:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
                 self._doc_ids = meta.get("doc_ids", [])
                 self._texts = meta.get("texts", [])
+                self._embeddings = meta.get("embeddings", [])
         else:
             self._index = faiss.IndexFlatIP(self.dim)
 
@@ -42,32 +44,45 @@ class VectorStore:
         import json
         meta_path = FAISS_DIR / f"{self.kb_id}.meta.json"
         meta_path.write_text(
-            json.dumps({"doc_ids": self._doc_ids, "texts": self._texts}, ensure_ascii=False),
+            json.dumps({
+                "doc_ids": self._doc_ids,
+                "texts": self._texts,
+                "embeddings": self._embeddings,
+            }, ensure_ascii=False),
             encoding="utf-8",
         )
 
+    @staticmethod
+    def _normalize(embeddings: np.ndarray) -> np.ndarray:
+        arr = np.asarray(embeddings, dtype="float32")
+        norms = np.linalg.norm(arr, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        return arr / norms
+
     def add(self, doc_id: str, texts: list[str], embeddings: np.ndarray):
-        """Add documents. embeddings shape: (n, dim), normalized."""
+        """Add documents. Embeddings are L2-normalized for IndexFlatIP."""
         with _write_lock:
-            ids = [doc_id] * len(texts)
-            self._index.add(embeddings.astype("float32"))
-            self._doc_ids.extend(ids)
+            normalized = self._normalize(embeddings)
+            if self._index is None:
+                self._index = faiss.IndexFlatIP(self.dim)
+            self.dim = normalized.shape[1]
+            self._index.add(normalized)
+            self._doc_ids.extend([doc_id] * len(texts))
             self._texts.extend(texts)
+            self._embeddings.extend(normalized.tolist())
             self._save()
 
     def remove_doc(self, doc_id: str):
-        """Remove all vectors belonging to a document. Rebuilds the index."""
+        """Remove vectors of a document, preserving the rest of the index."""
         with _write_lock:
-            new_doc_ids = []
-            new_texts = []
-            for did, txt in zip(self._doc_ids, self._texts):
-                if did != doc_id:
-                    new_doc_ids.append(did)
-                    new_texts.append(txt)
-            self._doc_ids = new_doc_ids
-            self._texts = new_texts
-            # Rebuild FAISS index from scratch (empty if no docs left)
+            keep = [i for i, did in enumerate(self._doc_ids) if did != doc_id]
+            self._doc_ids = [self._doc_ids[i] for i in keep]
+            self._texts = [self._texts[i] for i in keep]
+            self._embeddings = [self._embeddings[i] for i in keep]
             self._index = faiss.IndexFlatIP(self.dim)
+            if self._embeddings:
+                arr = np.asarray(self._embeddings, dtype="float32")
+                self._index.add(arr)
             self._save()
 
     def search(self, query_embedding: np.ndarray, top_k: int = 5, threshold: float = 0.6) -> list[dict]:

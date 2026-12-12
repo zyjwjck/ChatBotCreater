@@ -25,8 +25,7 @@ def _bot(client, name="bot", config=None, add_scene=True):
     if add_scene:
         client.post(f"/api/chatbots/{bot['id']}/scenes", json={
             "name": "greeting", "description": "greeting",
-            "system_prompt": "You are helpful", "keywords": ["hello"],
-            "is_fallback": True,
+            "system_prompt": "You are helpful", "is_fallback": True,
         })
     return bot
 
@@ -210,10 +209,39 @@ class TestRAGOperations:
             f"/api/knowledge-bases/{kb['id']}/import?preset=standard",
             files={"file": ("faq.txt", b"hello world", "text/plain")},
         )
-        assert resp.status_code == 200, resp.text
+        # Without an embedding key the import fails and must surface as 400.
+        assert resp.status_code == 400, resp.text
         docs = client.get(f"/api/rag-documents/{kb['id']}").json()["documents"]
         assert len(docs) == 1
         assert docs[0]["name"] == "faq.txt"
+        assert docs[0]["status"] == "failed"
+
+    def test_unsupported_format_rejected(self, client):
+        _register(client, "ragfmt")
+        kb = client.post("/api/knowledge-bases", json={"name": "fmt"}).json()
+        resp = client.post(
+            f"/api/knowledge-bases/{kb['id']}/import",
+            files={"file": ("bad.exe", b"MZ", "application/octet-stream")},
+        )
+        assert resp.status_code == 400
+
+    def test_delete_document_cleans_indexes(self, client):
+        _register(client, "ragdel")
+        kb = client.post("/api/knowledge-bases", json={"name": "del"}).json()
+        client.post(
+            f"/api/knowledge-bases/{kb['id']}/import",
+            files={"file": ("a.txt", b"user refund policy", "text/plain")},
+        )
+        client.post(
+            f"/api/knowledge-bases/{kb['id']}/import",
+            files={"file": ("b.txt", b"shipping time three days", "text/plain")},
+        )
+        docs = client.get(f"/api/rag-documents/{kb['id']}").json()["documents"]
+        assert len(docs) == 2
+        resp = client.delete(f"/api/rag-documents/{docs[0]['id']}")
+        assert resp.status_code == 200
+        remaining = client.get(f"/api/rag-documents/{kb['id']}").json()["documents"]
+        assert len(remaining) == 1
 
     def test_preset_resolution(self):
         from src.rag.presets import resolve_rag_config
@@ -235,7 +263,7 @@ class TestMultiHit:
         graph = compile_graph(
             {"bot_id": "multi", "allow_multi_scene": True},
             {},
-            [{"id": "s1", "name": "a", "keywords": ["a"], "is_fallback": False}],
+            [{"id": "s1", "name": "a", "is_fallback": False}],
         )
         assert graph is not None
 

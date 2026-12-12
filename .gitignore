@@ -10,3 +10,26 @@ __pycache__/
 *.pyc
 .env
 web/node_modules/
+.playwright-cli-kb.js
+restart_8213.bat
+
+# 前端构建产物（源在 web/，由 npm run build 生成）
+src/service/static/vue/
+
+# 运行时数据：SQLite 数据库、FAISS 向量索引、上传文件
+data/
+
+# TypeScript 增量构建缓存
+*.tsbuildinfo
+
+# 日志
+*.log
+
+# OS / IDE 杂项
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 本地配置检查脚本（内嵌测试账号，勿提交）
+.check_config.py

@@ -2,7 +2,7 @@
 
 Users configure one or more intents (scenes), each with a title and a
 description. Classification is performed by an LLM reading those descriptions.
-Keywords are optional hints only - they never override the LLM decision.
+When the LLM is unavailable, the configured fallback scene is used.
 """
 from __future__ import annotations
 
@@ -17,9 +17,6 @@ from src.config.settings import (
 )
 from src.engine.state import SceneInfo, WorkflowState
 
-# Keyword hints are weak auxiliary signals. Semantic classification is primary.
-KEYWORD_HINT_WEIGHT = 0.15
-
 
 def classify_intent(
     user_message: str,
@@ -29,8 +26,8 @@ def classify_intent(
 ) -> dict:
     """Classify a message into one or more configured intents.
 
-    Classification is LLM-driven (semantic). Keywords only act as weak hints
-    and as a fallback when no LLM is available.
+    Classification is LLM-driven (semantic). When no LLM result is available,
+    the configured fallback scene is used.
 
     Returns:
         {
@@ -43,34 +40,12 @@ def classify_intent(
     """
     mode = mode or state.get("intent_recognition_mode") or resolve_intent_recognition_mode(state)
 
-    # 1. Primary path: LLM semantic classification over intent descriptions
+    # 1. LLM semantic classification over intent descriptions
     llm_result = _llm_classify(user_message, scenes, state, mode)
-    llm_scores = llm_result["scores"] if llm_result else None
+    scores: dict[str, float] = llm_result["scores"] if llm_result else {}
+    classification_source = "llm" if scores else "none"
 
-    # 2. Optional keyword hints (weak signals, never authoritative)
-    keyword_scores: dict[str, float] = {}
-    for scene in scenes:
-        score = _keyword_score(user_message, scene)
-        if score > 0:
-            keyword_scores[scene["scene_id"]] = score
-
-    # 3. Merge: LLM decides; keyword hints only add a small boost.
-    #    Keyword scores are used alone only when LLM is unavailable.
-    if llm_scores:
-        scores: dict[str, float] = {}
-        for sid in set(llm_scores) | set(keyword_scores):
-            base = llm_scores.get(sid, 0.0)
-            hint = KEYWORD_HINT_WEIGHT * keyword_scores.get(sid, 0.0)
-            scores[sid] = min(1.0, base + hint)
-        classification_source = "llm"
-    elif keyword_scores:
-        scores = keyword_scores
-        classification_source = "keyword_fallback"
-    else:
-        scores = {}
-        classification_source = "none"
-
-    # 4. Candidates sorted by confidence (descending)
+    # 2. Candidates sorted by confidence (descending)
     candidates = [s for s in scenes if scores.get(s["scene_id"], 0) > 0]
     candidates.sort(key=lambda s: scores.get(s["scene_id"], 0), reverse=True)
 
@@ -109,19 +84,6 @@ def classify_intent(
     }
 
 
-def _keyword_score(message: str, scene: SceneInfo) -> float:
-    """Optional keyword hint coverage in 0-1. Never used as the sole classifier
-    unless the LLM is unavailable."""
-    keywords = scene.get("keywords", [])
-    if not keywords:
-        return 0.0
-    msg_lower = message.lower()
-    hits = sum(1 for kw in keywords if kw.lower() in msg_lower)
-    if hits == 0:
-        return 0.0
-    return hits / len(keywords)
-
-
 def _llm_classify(
     message: str,
     scenes: list[SceneInfo],
@@ -150,8 +112,6 @@ def _llm_classify(
             if s.get("is_fallback"):
                 continue
             line = f"- {s['name']}: {s.get('description', '')}"
-            if s.get("keywords"):
-                line += f" (关键词提示: {', '.join(s['keywords'])})"
             lines.append(line)
         scene_descriptions = "\n".join(lines)
 
@@ -175,9 +135,8 @@ def _llm_classify(
             response_format = '{"scene_id": "...", "confidence": 0.0-1.0}'
 
         prompt = (
-            f"{instruction}\n\n"
-            f"Intents (title: description):\n{scene_descriptions}"
-            f"{instruction_block}\n\n"
+            f"{instruction}{instruction_block}\n\n"
+            f"Intents (title: description):\n{scene_descriptions}\n\n"
             f"User message: {message}\n\n"
             f"Respond with JSON only: {response_format}"
         )

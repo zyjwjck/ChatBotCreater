@@ -28,7 +28,6 @@ def _build_scene_info(raw_scene: dict, default_llm: str | None, default_kb: str 
         description=raw_scene.get("description", ""),
         system_prompt=raw_scene.get("system_prompt", ""),
         task_type=raw_scene.get("task_type", "chat"),
-        keywords=raw_scene.get("keywords", []),
         llm_model_id=raw_scene.get("llm_model_id", default_llm),
         kb_id=raw_scene.get("kb_id", default_kb),
         is_fallback=raw_scene.get("is_fallback", False),
@@ -119,7 +118,6 @@ def _save_graph_snapshot(
             {
                 "id": s.get("id") or s.get("scene_id"),
                 "name": s["name"],
-                "keywords": s.get("keywords", []),
                 "is_fallback": s.get("is_fallback", False),
                 "kb_id": s.get("kb_id"),
                 "llm_model_id": s.get("llm_model_id"),

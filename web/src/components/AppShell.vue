@@ -9,7 +9,7 @@ const auth = useAuthStore();
 
 const titles: Record<string, string> = {
   dashboard: '工作台',
-  apps: '我的 ChatBot',
+  apps: '我的应用',
   editor: '应用编辑',
   publish: '发布管理',
   analytics: '数据统计',
@@ -52,17 +52,18 @@ function logout(): void {
         <div class="nav-group">
           <div class="nav-group-title">构建</div>
           <RouterLink to="/apps" class="nav-item" :class="{ active: isActive('/apps') }">
-            <span class="nav-icon">◈</span> 我的 ChatBot
+            <span class="nav-icon">◈</span> 我的应用
           </RouterLink>
+          <RouterLink to="/templates" class="nav-item" :class="{ active: isActive('/templates') }">
+            <span class="nav-icon">▣</span> 应用模板
+          </RouterLink>          
           <RouterLink to="/knowledge" class="nav-item" :class="{ active: isActive('/knowledge') }">
             <span class="nav-icon">▤</span> 知识库
           </RouterLink>
           <RouterLink to="/models" class="nav-item" :class="{ active: isActive('/models') }">
             <span class="nav-icon">⚙</span> 模型管理
           </RouterLink>
-          <RouterLink to="/templates" class="nav-item" :class="{ active: isActive('/templates') }">
-            <span class="nav-icon">▣</span> 应用模板
-          </RouterLink>
+
           <RouterLink to="/tools" class="nav-item" :class="{ active: isActive('/tools') }">
             <span class="nav-icon">🔧</span> 工具与 MCP
           </RouterLink>

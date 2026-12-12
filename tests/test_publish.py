@@ -14,7 +14,7 @@ def _register(client, prefix):
 def _bot_with_scene(client, name):
     bot = client.post("/api/chatbots", json={"name": name, "config": {}}).json()
     client.post(f"/api/chatbots/{bot['id']}/scenes", json={
-        "name": "greeting", "system_prompt": "你好", "keywords": ["你好"],
+        "name": "greeting", "system_prompt": "你好",
         "is_fallback": True,
     })
     return bot

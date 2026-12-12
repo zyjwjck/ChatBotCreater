@@ -50,7 +50,7 @@ class TestSceneManagement:
         bot = auth_client.post("/api/chatbots", json={"name": "scene_bot", "config": {}}).json()
         resp = auth_client.post(f"/api/chatbots/{bot['id']}/scenes", json={
             "name": "greeting", "description": "打招呼", "system_prompt": "你好！",
-            "keywords": ["你好", "hi"], "is_fallback": False,
+            "is_fallback": False,
         })
         assert resp.status_code == 200
         assert resp.json()["name"] == "greeting"
@@ -142,3 +142,21 @@ class TestKBManagement:
         scoped = [k for k in kbs if k["name"] == "scoped_kb"]
         assert len(scoped) == 1
         assert scoped[0]["access_scope"]["type"] == "user_ids"
+
+    def test_kb_scope_string_options(self, auth_client):
+        cases = [
+            ("scope_all_kb", "all", "all"),
+            ("scope_admin_kb", "admin", "roles"),
+            ("scope_private_kb", "private", "user_ids"),
+        ]
+        for name, option, expected_type in cases:
+            resp = auth_client.post("/api/knowledge-bases", json={
+                "name": name, "access_scope": option,
+            })
+            assert resp.status_code == 200, resp.text
+        kbs = {k["name"]: k for k in auth_client.get("/api/knowledge-bases").json()}
+        assert kbs["scope_all_kb"]["access_scope"]["type"] == "all"
+        assert kbs["scope_admin_kb"]["access_scope"]["type"] == "roles"
+        assert "admin" in kbs["scope_admin_kb"]["access_scope"]["values"]
+        assert kbs["scope_private_kb"]["access_scope"]["type"] == "user_ids"
+        assert len(kbs["scope_private_kb"]["access_scope"]["values"]) == 1

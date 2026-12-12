@@ -81,7 +81,6 @@ class SceneModel(Base):
     description = Column(Text, default="")
     system_prompt = Column(Text, default="")
     task_type = Column(String(16), default="chat", nullable=False)  # chat | rag
-    keywords = Column(JSON, default=list)
     llm_model_id = Column(String(32), ForeignKey("llm_models.id"), nullable=True)
     kb_id = Column(String(32), ForeignKey("knowledge_bases.id"), nullable=True)
     is_fallback = Column(Boolean, default=False)
@@ -97,6 +96,7 @@ class LLMModel(Base):
     name = Column(String(200), nullable=False)
     model_type = Column(String(20), default="llm", nullable=False)  # llm | embedding | rerank
     supports_vision = Column(Boolean, default=False, nullable=False)  # only meaningful for llm
+    enabled = Column(Boolean, default=True, nullable=False)
     base_url = Column(String(500), nullable=False)
     model_name = Column(String(200), nullable=False)
     api_key_encrypted = Column(Text, nullable=False)
@@ -111,6 +111,12 @@ class KnowledgeBaseModel(Base):
     name = Column(String(200), nullable=False)
     description = Column(Text, default="")
     access_scope = Column(JSON, default=lambda: {"type": "all", "values": []})
+    rag_config_json = Column(JSON, default=lambda: {
+        "preset": "standard",
+        "chunk_size": 500,
+        "chunk_overlap": 50,
+        "top_k": 5,
+    })
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

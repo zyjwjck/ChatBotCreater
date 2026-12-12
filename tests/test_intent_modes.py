@@ -1,4 +1,7 @@
 """Tests for explicit intent recognition modes: single vs multi."""
+import json
+from unittest.mock import MagicMock, patch
+
 from src.config.settings import resolve_intent_recognition_mode
 from src.engine.classifier import classify_intent
 from src.engine.compiler import _route_after_classify
@@ -9,17 +12,29 @@ def _scenes() -> list[SceneInfo]:
     return [
         SceneInfo(
             scene_id="s1", name="weather", description="天气查询",
-            system_prompt="", keywords=["天气", "下雨"], is_fallback=False,
+            system_prompt="", is_fallback=False,
         ),
         SceneInfo(
             scene_id="s2", name="sports", description="运动咨询",
-            system_prompt="", keywords=["运动"], is_fallback=False,
+            system_prompt="", is_fallback=False,
         ),
         SceneInfo(
             scene_id="s3", name="default", description="兜底",
-            system_prompt="", keywords=[], is_fallback=True,
+            system_prompt="", is_fallback=True,
         ),
     ]
+
+
+def _classify_with_llm(message, scenes, state, matches: dict) -> dict:
+    """Classify with a mocked LLM response."""
+    llm_response = MagicMock()
+    llm_response.choices = [MagicMock()]
+    llm_response.choices[0].message.content = json.dumps(matches)
+    client = MagicMock()
+    client.chat.completions.create.return_value = llm_response
+    with patch("os.getenv", return_value="test-key"), \
+         patch("openai.OpenAI", return_value=client):
+        return classify_intent(message, scenes, state)
 
 
 class TestIntentRecognitionModeResolution:
@@ -40,43 +55,59 @@ class TestIntentRecognitionModeResolution:
 
 class TestClassifierModes:
     def test_single_mode_recognizes_only_one_intent(self):
-        result = classify_intent(
+        result = _classify_with_llm(
             "今天天气怎么样，适合运动吗", _scenes(),
             {"intent_recognition_mode": "single"},
+            {"matches": [
+                {"scene_id": "s1", "confidence": 0.9},
+                {"scene_id": "s2", "confidence": 0.8},
+            ]},
         )
         assert result["mode"] == "single"
         assert len(result["matched"]) == 1
-        assert result["matched"][0]["scene_id"] in ("s1", "s2")
+        assert result["matched"][0]["scene_id"] == "s1"
 
     def test_multi_mode_recognizes_all_qualified_intents(self):
-        result = classify_intent(
+        result = _classify_with_llm(
             "今天天气怎么样，适合运动吗", _scenes(),
             {"intent_recognition_mode": "multi"},
+            {"matches": [
+                {"scene_id": "s1", "confidence": 0.9},
+                {"scene_id": "s2", "confidence": 0.8},
+            ]},
         )
         assert result["mode"] == "multi"
         assert {s["scene_id"] for s in result["matched"]} == {"s1", "s2"}
 
     def test_legacy_config_uses_multi_mode(self):
-        result = classify_intent(
+        result = _classify_with_llm(
             "今天天气怎么样，适合运动吗", _scenes(), {"allow_multi_scene": True},
+            {"matches": [
+                {"scene_id": "s1", "confidence": 0.9},
+                {"scene_id": "s2", "confidence": 0.8},
+            ]},
         )
         assert result["mode"] == "multi"
         assert len(result["matched"]) == 2
 
-    def test_keyword_scores_are_normalized(self):
-        result = classify_intent(
+    def test_llm_scores_are_reported(self):
+        result = _classify_with_llm(
             "今天天气怎么样，适合运动吗", _scenes(),
             {"intent_recognition_mode": "multi"},
+            {"matches": [
+                {"scene_id": "s1", "confidence": 0.9},
+                {"scene_id": "s2", "confidence": 0.8},
+            ]},
         )
         assert 0 < result["scores"]["s1"] <= 1
         assert 0 < result["scores"]["s2"] <= 1
+        assert result["classification_source"] == "llm"
 
     def test_low_confidence_marks_handoff(self):
-        scenes = [SceneInfo(
-            scene_id="s1", name="x", description="", system_prompt="",
-            keywords=["具体", "非常长", "关键词"], is_fallback=False,
-        )]
-        result = classify_intent("具体", scenes, {"intent_recognition_mode": "single"})
+        result = _classify_with_llm(
+            "模糊的问题", _scenes(), {"intent_recognition_mode": "single"},
+            {"scene_id": "s1", "confidence": 0.2},
+        )
         assert result["status"] == "handoff"
 
     def test_no_match_uses_fallback_in_both_modes(self):
@@ -84,6 +115,7 @@ class TestClassifierModes:
             result = classify_intent("完全不相关", _scenes(), {"intent_recognition_mode": mode})
             assert result["primary"]["scene_id"] == "s3"
             assert len(result["matched"]) == 1
+            assert result["classification_source"] == "none"
 
 
 class TestRoutingByMode:
@@ -149,18 +181,16 @@ class TestConfigValidation:
 
 
 class TestSemanticClassification:
-    def test_llm_decision_overrides_keyword_hint(self):
-        """LLM semantic classification is authoritative; keywords only hint."""
-        from unittest.mock import MagicMock, patch
-
+    def test_llm_decision_is_authoritative(self):
+        """LLM semantic classification chooses the matching intent."""
         scenes = [
             SceneInfo(
                 scene_id="s1", name="天气", description="查询天气",
-                system_prompt="", keywords=[], is_fallback=False,
+                system_prompt="", is_fallback=False,
             ),
             SceneInfo(
                 scene_id="s2", name="运动", description="运动相关",
-                system_prompt="", keywords=["天气"], is_fallback=False,
+                system_prompt="", is_fallback=False,
             ),
         ]
 
@@ -180,11 +210,12 @@ class TestSemanticClassification:
 
         assert result["classification_source"] == "llm"
         assert result["primary"]["scene_id"] == "s1"
-        assert result["scores"]["s1"] > result["scores"]["s2"]
+        assert "s2" not in result["scores"]
 
-    def test_keyword_is_fallback_when_llm_unavailable(self):
+    def test_unavailable_llm_falls_back_to_fallback_scene(self):
         result = classify_intent(
             "今天天气怎么样，适合运动吗", _scenes(),
             {"intent_recognition_mode": "multi"},
         )
-        assert result["classification_source"] == "keyword_fallback"
+        assert result["classification_source"] == "none"
+        assert result["primary"]["scene_id"] == "s3"

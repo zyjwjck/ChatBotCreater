@@ -7,28 +7,24 @@ SCENE_TEMPLATES = [
         "name": "常见问题",
         "description": "回答产品、价格、流程等常见问题",
         "system_prompt": "你是业务助手，请简洁准确地回答用户关于常见问题。",
-        "keywords": ["怎么", "多少钱", "流程", "规则"],
     },
     {
         "id": "customer_service",
         "name": "客户服务",
         "description": "处理售后、投诉、人工转接",
         "system_prompt": "你是客服助手，语气友好，必要时引导用户转人工。",
-        "keywords": ["客服", "投诉", "退款", "人工"],
     },
     {
         "id": "lead",
         "name": "商机收集",
         "description": "收集客户资料和意向",
         "system_prompt": "你是销售助理，请礼貌收集用户姓名、公司、需求和联系方式。",
-        "keywords": ["咨询", "报价", "合作", "联系"],
     },
     {
         "id": "internal_help",
         "name": "内部帮助",
         "description": "回答内部制度与流程问题",
         "system_prompt": "你是内部知识助手，请基于知识库回答，不确定时说明不知道。",
-        "keywords": ["制度", "流程", "报销", "考勤"],
     },
 ]
 

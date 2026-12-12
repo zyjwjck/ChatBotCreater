@@ -18,7 +18,7 @@ class TestChatAPI:
     def test_chat_with_scene(self, auth_client):
         bot = auth_client.post("/api/chatbots", json={"name": "chat_bot", "config": {}}).json()
         scene_resp = auth_client.post(f"/api/chatbots/{bot['id']}/scenes", json={
-            "name": "greeting", "system_prompt": "你是助手", "keywords": ["你好"], "is_fallback": True,
+            "name": "greeting", "system_prompt": "你是助手", "is_fallback": True,
         })
         assert scene_resp.status_code == 200
         resp = auth_client.post("/api/chat", json={

@@ -1,16 +1,31 @@
 """Tests for engine: classifier, graph compilation, multi-hit."""
+import json
+from unittest.mock import MagicMock, patch
+
 from src.engine.classifier import classify_intent
 from src.engine.state import SceneInfo
 
 
+def _classify_with_llm(message, scenes, matches: dict) -> dict:
+    """Classify with a mocked LLM response."""
+    llm_response = MagicMock()
+    llm_response.choices = [MagicMock()]
+    llm_response.choices[0].message.content = json.dumps(matches)
+    client = MagicMock()
+    client.chat.completions.create.return_value = llm_response
+    with patch("os.getenv", return_value="test-key"), \
+         patch("openai.OpenAI", return_value=client):
+        return classify_intent(message, scenes, {})
+
+
 class TestClassifier:
-    def test_keyword_match_single(self):
+    def test_llm_match_single(self):
         scenes = [SceneInfo(
             scene_id="s1", name="greeting", description="打招呼",
-            system_prompt="你好", keywords=["你好", "hi"], llm_model_id=None,
+            system_prompt="你好", llm_model_id=None,
             kb_id=None, is_fallback=False,
         )]
-        result = classify_intent("你好啊", scenes, {})
+        result = _classify_with_llm("你好啊", scenes, {"scene_id": "s1", "confidence": 0.9})
         assert len(result["matched"]) >= 1
         assert result["matched"][0]["scene_id"] == "s1"
         assert result["status"] == "ok"
@@ -18,7 +33,7 @@ class TestClassifier:
     def test_no_match_no_fallback(self):
         scenes = [SceneInfo(
             scene_id="s1", name="greeting", description="打招呼",
-            system_prompt="你好", keywords=["你好"], llm_model_id=None,
+            system_prompt="你好", llm_model_id=None,
             kb_id=None, is_fallback=False,
         )]
         result = classify_intent("今天天气怎么样", scenes, {})
@@ -28,26 +43,32 @@ class TestClassifier:
     def test_fallback_scene_used(self):
         scenes = [
             SceneInfo(scene_id="s1", name="greeting", description="打招呼",
-                      system_prompt="你好", keywords=["你好"], llm_model_id=None,
+                      system_prompt="你好", llm_model_id=None,
                       kb_id=None, is_fallback=False),
             SceneInfo(scene_id="s2", name="default", description="兜底",
-                      system_prompt="我不知道", keywords=[], llm_model_id=None,
+                      system_prompt="我不知道", llm_model_id=None,
                       kb_id=None, is_fallback=True),
         ]
         result = classify_intent("今天天气怎么样", scenes, {})
         assert result["primary"]["scene_id"] == "s2"
         assert result["status"] == "ok"
 
-    def test_multi_keyword_higher_score(self):
+    def test_llm_highest_score_wins(self):
         scenes = [
             SceneInfo(scene_id="s1", name="weather", description="天气",
-                      system_prompt="", keywords=["天气", "下雨"], llm_model_id=None,
+                      system_prompt="", llm_model_id=None,
                       kb_id=None, is_fallback=False),
             SceneInfo(scene_id="s2", name="sports", description="运动",
-                      system_prompt="", keywords=["运动"], llm_model_id=None,
+                      system_prompt="", llm_model_id=None,
                       kb_id=None, is_fallback=False),
         ]
-        result = classify_intent("今天天气怎么样，适合运动吗", scenes, {})
+        result = _classify_with_llm(
+            "今天天气怎么样，适合运动吗", scenes,
+            {"matches": [
+                {"scene_id": "s1", "confidence": 0.6},
+                {"scene_id": "s2", "confidence": 0.9},
+            ]},
+        )
         assert result["primary"]["scene_id"] == "s2"
 
 
@@ -58,7 +79,7 @@ class TestGraphCompilation:
                        "allow_multi_scene": False, "allow_multi_task": False,
                        "model_strategy": "fixed", "model_pool": []}
         scenes = [{"id": "s1", "name": "greeting", "description": "打招呼",
-                    "system_prompt": "你好", "keywords": ["你好"], "is_fallback": False}]
+                    "system_prompt": "你好", "is_fallback": False}]
         graph = compile_graph(bot_config, {}, scenes)
         assert graph is not None
 
@@ -69,7 +90,7 @@ class TestGraphCompilation:
                        "allow_multi_scene": False, "allow_multi_task": False,
                        "model_strategy": "fixed", "model_pool": []}
         scenes = [{"id": "s1", "name": "test", "description": "",
-                    "system_prompt": "", "keywords": [], "is_fallback": True}]
+                    "system_prompt": "", "is_fallback": True}]
         compile_graph(bot_config, {}, scenes)
         snapshots = list((LOG_DIR / "graph_snapshots").glob("snapshot_test_*.json"))
         assert len(snapshots) >= 1

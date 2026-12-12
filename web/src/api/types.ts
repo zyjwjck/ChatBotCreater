@@ -50,7 +50,6 @@ export interface Scene {
   description?: string;
   system_prompt: string;
   task_type?: TaskType;
-  keywords: string[];
   llm_model_id?: string | null;
   kb_id?: string | null;
   is_fallback: boolean;
@@ -80,7 +79,7 @@ export interface KnowledgeBase {
   id: string;
   name: string;
   description: string;
-  rag_preset: string;
+  access_scope?: { type: string; values?: string[] };
   [key: string]: unknown;
 }
 

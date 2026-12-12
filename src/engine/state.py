@@ -13,7 +13,6 @@ class SceneInfo(TypedDict, total=False):
     description: str
     system_prompt: str
     task_type: str
-    keywords: list[str]
     llm_model_id: str | None
     kb_id: str | None
     is_fallback: bool

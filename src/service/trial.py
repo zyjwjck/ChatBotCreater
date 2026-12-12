@@ -42,8 +42,8 @@ def run_trial(
                 {
                     "id": s.id, "scene_id": s.id, "name": s.name,
                     "description": s.description, "system_prompt": s.system_prompt,
-                    "keywords": s.keywords or [], "llm_model_id": s.llm_model_id,
-                    "kb_id": s.kb_id, "is_fallback": s.is_fallback,
+                    "llm_model_id": s.llm_model_id, "kb_id": s.kb_id,
+                    "is_fallback": s.is_fallback,
                 }
                 for s in session.query(SceneModel).filter_by(chatbot_id=bot_id).all()
             ]
